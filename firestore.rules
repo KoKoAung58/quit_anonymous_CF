@@ -1,0 +1,97 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return request.auth.uid == uid;
+    }
+
+    // Users - server-authoritative for group assignments
+    match /users/{uid} {
+      allow read: if isSignedIn() && isOwner(uid);
+
+      // Client can ONLY update lastActiveAt and prefs
+      allow update: if isSignedIn() && isOwner(uid) &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['lastActiveAt', 'prefs']);
+
+      allow create, delete: if false;
+
+      // Warnings subcollection (server-only write, user can read own)
+      match /warnings/{warningId} {
+        allow read: if isSignedIn() && isOwner(uid);
+        allow write: if false;
+      }
+
+      // Moderation events (for client notifications)
+      match /moderationEvents/{eventId} {
+        allow read: if isSignedIn() && isOwner(uid);
+
+        // Client can ONLY update 'seen' field to mark as read
+        allow update: if isSignedIn() && isOwner(uid) &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['seen']) &&
+          request.resource.data.seen == true;
+
+        allow create, delete: if false;
+      }
+    }
+
+    // Seeking pool
+    match /seeking/{uid} {
+      allow create, delete: if isSignedIn() && isOwner(uid);
+      allow read, update: if false;
+    }
+
+    // Groups - read-only for members
+    match /groups/{groupId} {
+      allow read: if isSignedIn() &&
+        request.auth.uid in resource.data.members;
+      allow write: if false;
+
+      // Member metadata
+      match /members/{uid} {
+        allow read: if isSignedIn() &&
+          request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
+        allow write: if false;
+      }
+
+      // Messages
+      match /messages/{messageId} {
+        allow read: if isSignedIn() &&
+          request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
+
+        allow create: if isSignedIn() &&
+          request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members &&
+          request.resource.data.senderUid == request.auth.uid &&
+          request.resource.data.type == 'text';
+
+        allow update, delete: if false;
+      }
+    }
+
+    // Reports - users can submit, read own reports (immutable audit trail)
+    match /reports/{reportId} {
+      // Users can create reports if authenticated and set themselves as reporter
+      allow create: if isSignedIn() &&
+        request.resource.data.reporterId == request.auth.uid;
+
+      // Users can read their own submitted reports
+      allow read: if isSignedIn() &&
+        resource.data.reporterId == request.auth.uid;
+
+      // No updates or deletes (immutable for audit trail)
+      allow update, delete: if false;
+    }
+
+    // User moderation data - users can read own, server-only write
+    match /userModeration/{uid} {
+      allow read: if isSignedIn() && isOwner(uid);
+      allow write: if false;
+    }
+  }
+}

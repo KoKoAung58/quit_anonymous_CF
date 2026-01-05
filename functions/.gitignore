@@ -1,0 +1,16 @@
+# Compiled JavaScript files
+lib/
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Node.js dependencies
+node_modules/
+
+# Firebase debug logs
+firebase-debug.log
+firebase-debug.*.log
+
+# Environment variables
+.env
+.env.local
